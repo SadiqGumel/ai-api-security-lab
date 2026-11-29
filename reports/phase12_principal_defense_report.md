@@ -26,3 +26,28 @@
 | 8 | 701-800 | 0.0000 | 1.0000 | 1.0000 | 1.0000 | 0.0000 | 10 | 0 | 100 |
 | 9 | 801-900 | 0.0000 | 1.0000 | 1.0000 | 1.0000 | 0.0000 | 10 | 0 | 100 |
 | 10 | 901-1000 | 0.0000 | 1.0000 | 1.0000 | 1.0000 | 0.0000 | 10 | 0 | 100 |
+
+## 4. Pytest Verification Transcript
+```text
+============================= test session starts ==============================
+platform linux -- Python 3.14.8, pytest-9.1.1, pluggy-1.6.0 -- /usr/bin/python3
+cachedir: .pytest_cache
+rootdir: /home/abubakar/ai-api-security-lab
+plugins: anyio-4.12.1
+collecting ... collected 6 items
+
+tests/test_phase12_principal_defense.py::test_1_l2_clipping_and_rdp_budget_exhaustion PASSED [ 16%]
+tests/test_phase12_principal_defense.py::test_2_fastapi_benign_vs_shadow_honeypot_routing PASSED [ 33%]
+tests/test_phase12_principal_defense.py::test_3_active_canary_tripwire_and_auto_quarantine PASSED [ 50%]
+tests/test_phase12_principal_defense.py::test_4_determinism_seed_42 PASSED [ 66%]
+tests/test_phase12_principal_defense.py::test_5_1000_round_tournament_and_metrics PASSED [ 83%]
+tests/test_phase12_principal_defense.py::test_6_gateway_retrain_freezes_on_budget_exhaustion PASSED [100%]
+
+=============================== warnings summary ===============================
+../.local/lib/python3.14/site-packages/fastapi/testclient.py:1
+  /home/abubakar/.local/lib/python3.14/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================== 6 passed, 1 warning in 12.54s =========================
+```
