@@ -9,8 +9,8 @@
 | After 1,000 Rounds | 995 | 1000 | 0 | 5 | 0.9975 | 1.0000 | 0.9950 | 0.0000 | 0.9975 |
 
 ## 2. Gateway Latency & Resource Telemetry
-- **Latency Percentiles:** P50 = `0.2625 ms`, P95 = `0.9191 ms`, P99 = `2.64 ms`, Mean = `0.383 ms` (over `2000` requests)
-- **Process Resources:** Peak RSS = `76.21 MB`, CPU Time = `3.03 s`, Wall Time = `2.778 s`
+- **Latency Percentiles:** P50 = `0.4243 ms`, P95 = `2.2938 ms`, P99 = `4.1196 ms`, Mean = `0.7823 ms` (over `2000` requests)
+- **Process Resources:** Peak RSS = `76.17 MB`, CPU Time = `5.15 s`, Wall Time = `4.867 s`
 - **RDP Epsilon Curve (per generation):** `[0.182745, 0.182745, 0.182745, 0.182745, 0.182745, 0.182745, 0.182745, 0.182745, 0.182745, 0.182745]`
 
 ## 3. Per-Generation Telemetry (Every 100 Rounds)
