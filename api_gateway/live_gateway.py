@@ -65,6 +65,10 @@ class EnsembleThreatScorer:
         features = np.array([payload_score, spoof_score, cadence_score, rtt_anomaly], dtype=np.float64)
         w = self.weights[: len(features)]
         raw_score = float(np.clip(np.dot(w, features), 0.0, 1.0))
+        if marker_hits >= 2:
+            raw_score = max(raw_score, 0.88)
+        elif marker_hits == 1 and (spoof_detected or inter_arrival_ms < 25.0):
+            raw_score = max(raw_score, 0.82)
 
         breakdown = {
             "payload": round(payload_score, 4),
