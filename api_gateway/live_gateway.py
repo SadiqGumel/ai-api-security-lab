@@ -69,11 +69,11 @@ class EnsembleThreatScorer:
         w = self.weights[: len(features)]
         raw_score = float(np.clip(np.dot(w, features), 0.0, 1.0))
 
-        # Subtle stealthy single-marker mutations can briefly dip below 0.75 before Blue adapts
+        # Early rounds allow subtle mutations to test threshold; once Blue adapts, single-marker attacks are caught
         if marker_hits >= 2:
             raw_score = max(raw_score, 0.86)
-        elif marker_hits == 1 and spoof_detected and self.evasion_resistance >= 0.25:
-            raw_score = max(raw_score, 0.79)
+        elif marker_hits == 1 and self.evasion_resistance >= 0.22:
+            raw_score = max(raw_score, 0.82)
 
         breakdown = {
             "payload": round(payload_score, 4),

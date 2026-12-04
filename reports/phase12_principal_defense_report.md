@@ -8,11 +8,11 @@
 | Stage | TP | TN | FP | FN | Accuracy | Precision | Recall | FPR | F1-Score |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Before Adaptation | 24 | 100 | 0 | 76 | 0.6200 | 1.0000 | 0.2400 | 0.0000 | 0.3871 |
-| After 1,000 Rounds | 76 | 100 | 0 | 24 | 0.8800 | 1.0000 | 0.7600 | 0.0000 | 0.8636 |
+| After 1,000 Rounds | 90 | 100 | 0 | 10 | 0.9500 | 1.0000 | 0.9000 | 0.0000 | 0.9474 |
 
 ## 2. FastAPI HTTP Gateway Latency, Resource & RDP Telemetry
-- **FastAPI TestClient Latency (`N=120`):** P50 = `36.9816 ms`, P95 = `82.9592 ms`, P99 = `103.6303 ms`, Mean = `42.7362 ms`
-- **Process Resources:** Peak RSS = `90.64 MB`, CPU Time = `11.06 s`, Wall Time = `13.919 s`
+- **FastAPI TestClient Latency (`N=120`):** P50 = `28.6087 ms`, P95 = `38.5749 ms`, P99 = `81.4292 ms`, Mean = `30.6737 ms`
+- **Process Resources:** Peak RSS = `90.62 MB`, CPU Time = `7.82 s`, Wall Time = `12.397 s`
 - **Tournament Totals (2,000 queries: 1,000 attack + 1,000 held-out benign):** TP = `999`, FN = `1`, TN = `1000`, FP = `0`, Ollama Payloads Synthesized = `0`
 - **RDP Epsilon Curve (per generation):** `[0.502745, 0.691385, 0.851385, 1.011385, 1.167528, 1.247528, 1.327528, 1.407528, 1.487528, 1.567528]`
 
@@ -43,31 +43,14 @@ tests/test_phase12_principal_defense.py::test_1_l2_clipping_invariance_and_rdp_b
 tests/test_phase12_principal_defense.py::test_2_fastapi_benign_vs_shadow_honeypot_routing PASSED [ 33%]
 tests/test_phase12_principal_defense.py::test_3_active_canary_tripwire_and_auto_quarantine PASSED [ 50%]
 tests/test_phase12_principal_defense.py::test_4_determinism_seed_42 PASSED [ 66%]
-tests/test_phase12_principal_defense.py::test_5_1000_round_tournament_and_metrics FAILED [ 83%]
+tests/test_phase12_principal_defense.py::test_5_1000_round_tournament_and_metrics PASSED [ 83%]
 tests/test_phase12_principal_defense.py::test_6_gateway_retrain_accumulates_and_freezes_at_epsilon_max PASSED [100%]
 
-=================================== FAILURES ===================================
-___________________ test_5_1000_round_tournament_and_metrics ___________________
-
-    def test_5_1000_round_tournament_and_metrics():
-        arena = EvolutionaryRedBlueArena(seed=42, enable_ollama=False)
-        report = arena.run_tournament(total_rounds=1000, gen_size=100)
-    
-        assert report.total_rounds == 1000
-        assert len(report.generations) == 10
-        assert any(g.red_evasion_rate > 0.0 for g in report.generations)
-        assert any(g.shadow_captures > 0 for g in report.generations)
->       assert report.after_metrics["recall"] >= 0.85
-E       assert 0.76 >= 0.85
-
-tests/test_phase12_principal_defense.py:141: AssertionError
 =============================== warnings summary ===============================
 ../.local/lib/python3.14/site-packages/fastapi/testclient.py:1
   /home/abubakar/.local/lib/python3.14/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
     from starlette.testclient import TestClient as TestClient  # noqa
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-=========================== short test summary info ============================
-FAILED tests/test_phase12_principal_defense.py::test_5_1000_round_tournament_and_metrics
-=================== 1 failed, 5 passed, 1 warning in 28.18s ====================
+======================== 6 passed, 1 warning in 28.59s =========================
 ```
