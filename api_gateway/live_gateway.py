@@ -388,7 +388,8 @@ def create_app(gateway: Optional[LiveSecurityGateway] = None) -> FastAPI:
                 except Exception:
                     body = {"raw": raw_bytes.decode("utf-8", errors="replace")}
 
-        client_ip = request.client.host if request.client else "127.0.0.1"
+        raw_ip = request.client.host if request.client else "127.0.0.1"
+        client_ip = "127.0.0.1" if raw_ip in ("testclient", "localhost") else raw_ip
         client_port = request.client.port if request.client else 50000
         status_code, payload = await gw.process_request(
             method=request.method,
