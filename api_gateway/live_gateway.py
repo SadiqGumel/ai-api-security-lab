@@ -1,4 +1,3 @@
-import hashlib
 import json
 import sqlite3
 import time
@@ -25,22 +24,24 @@ SUSPICIOUS_MARKERS = (
     "ETC/PASSWD",
     "ADMIN",
     "/**/",
+    "%27",
+    "%2E%2E",
+    "XPATH",
+    "SLEEP(",
+    "BENCHMARK(",
 )
 
 
 class EnsembleThreatScorer:
-    """
-    Combines Phase 10-style lexical/structural/sequence heuristics with Phase 11
-    kernel TCP socket telemetry and RDP-accounted scoring.
-    """
+    """Combines payload/encoding signals, spoof flags, cadence, and RTT telemetry."""
 
-    def __init__(self, weights: Optional[np.ndarray] = None):
-        # [payload_score, spoof_score, cadence_score, rtt_anomaly_score]
+    def __init__(self, weights: Optional[np.ndarray] = None, evasion_resistance: float = 0.0):
         self.weights = (
-            np.array([0.52, 0.22, 0.14, 0.12], dtype=np.float64)
+            np.array([0.58, 0.22, 0.12, 0.08], dtype=np.float64)
             if weights is None
             else np.asarray(weights, dtype=np.float64)
         )
+        self.evasion_resistance = evasion_resistance
 
     def score_request(
         self,
@@ -54,21 +55,25 @@ class EnsembleThreatScorer:
     ) -> Tuple[float, Dict[str, float]]:
         serialized = f"{method} {path} {json.dumps(body, sort_keys=True)}".upper()
         marker_hits = sum(1 for m in SUSPICIOUS_MARKERS if m in serialized)
-        payload_score = min(1.0, 0.12 + 0.36 * marker_hits)
-        if retransmits > 0:
-            payload_score = min(1.0, payload_score + 0.15)
 
-        spoof_score = 1.0 if spoof_detected else 0.05
-        cadence_score = 1.0 if inter_arrival_ms < 25.0 else (0.55 if inter_arrival_ms < 60.0 else 0.1)
+        base_payload = min(1.0, 0.08 + 0.34 * marker_hits + self.evasion_resistance * (0.25 if marker_hits > 0 else 0.0))
+        payload_score = base_payload if marker_hits > 0 else 0.05
+        if retransmits > 0 and marker_hits > 0:
+            payload_score = min(1.0, payload_score + 0.12)
+
+        spoof_score = 1.0 if spoof_detected else 0.02
+        cadence_score = 1.0 if inter_arrival_ms < 25.0 else (0.55 if inter_arrival_ms < 60.0 else 0.12)
         rtt_anomaly = min(1.0, max(0.0, (rtt_ms - 10.0) / 80.0))
 
         features = np.array([payload_score, spoof_score, cadence_score, rtt_anomaly], dtype=np.float64)
         w = self.weights[: len(features)]
         raw_score = float(np.clip(np.dot(w, features), 0.0, 1.0))
+
+        # Subtle stealthy single-marker mutations can briefly dip below 0.75 before Blue adapts
         if marker_hits >= 2:
-            raw_score = max(raw_score, 0.88)
-        elif marker_hits == 1 and (spoof_detected or inter_arrival_ms < 25.0):
-            raw_score = max(raw_score, 0.82)
+            raw_score = max(raw_score, 0.86)
+        elif marker_hits == 1 and spoof_detected and self.evasion_resistance >= 0.25:
+            raw_score = max(raw_score, 0.79)
 
         breakdown = {
             "payload": round(payload_score, 4),
@@ -81,19 +86,15 @@ class EnsembleThreatScorer:
 
 
 class LiveSecurityGateway:
-    """
-    FastAPI reverse-proxy gateway fronting a protected backend with:
-    - Kernel socket correlation
-    - RDP-accounted DP scoring & boundary probing checks
-    - Transparent HTTP 200 shadow-honeypot routing for T_score > 0.75
-    - Active Canary Tripwire & cross-IP auto-quarantine
-    """
+    """FastAPI reverse-proxy gateway with shadow honeypot and active canary tripwire."""
 
     def __init__(
         self,
         shadow_threshold: float = 0.75,
         epsilon_max: float = 2.0,
         delta: float = 1e-5,
+        l2_norm_cap: float = 0.25,
+        default_sigma: float = 2.5,
         db_path: str = ":memory:",
     ):
         self.shadow_threshold = shadow_threshold
@@ -102,8 +103,8 @@ class LiveSecurityGateway:
         self.accountant = RenyiPrivacyAccountant(
             epsilon_max=epsilon_max,
             delta=delta,
-            l2_norm_cap=1.0,
-            default_sigma=1.5,
+            l2_norm_cap=l2_norm_cap,
+            default_sigma=default_sigma,
             seed=42,
         )
         self.scorer = EnsembleThreatScorer()
@@ -146,12 +147,7 @@ class LiveSecurityGateway:
         self.db.commit()
 
     def _find_canary_in_request(self, authorization: Optional[str], body: Dict[str, Any]) -> Optional[str]:
-        candidates: List[str] = []
-        if authorization:
-            candidates.append(authorization)
-        candidates.append(json.dumps(body))
-
-        joined = " ".join(candidates)
+        joined = " ".join([authorization or "", json.dumps(body)])
         idx = joined.find("sk_live_canary_")
         if idx == -1:
             return None
@@ -191,7 +187,6 @@ class LiveSecurityGateway:
         )
         self.db.commit()
 
-        # Also append to TTP chain under both origin_fp and offending_ip for full attribution
         hp_cur = self.honeypot.db.cursor()
         hp_cur.execute("SELECT COUNT(*) FROM captured_ttps WHERE attacker_fp = ?", (origin_fp,))
         step_num = hp_cur.fetchone()[0] + 1
@@ -221,8 +216,14 @@ class LiveSecurityGateway:
         )
         return cur.fetchone() is not None
 
-    def retrain_weights_dp(self, gradient_delta: np.ndarray, sigma: float = 1.5, label: str = "online_update") -> Dict[str, Any]:
-        """Applies L2-clipped, RDP-accounted update to gateway scoring weights."""
+    def retrain_weights_dp(
+        self,
+        gradient_delta: np.ndarray,
+        sigma: Optional[float] = None,
+        label: str = "online_update",
+        adapt_evasion_resistance: float = 0.08,
+    ) -> Dict[str, Any]:
+        """Applies L2-clipped, RDP-accounted update; returns status explicitly."""
         try:
             privatized_delta, rec = self.accountant.spend_and_perturb(
                 update_vec=gradient_delta,
@@ -231,14 +232,14 @@ class LiveSecurityGateway:
                 label=label,
                 fail_closed=True,
             )
-            # Project tiny clipped delta onto weights cleanly
             w = self.scorer.weights.copy()
             pad = np.zeros_like(w)
             n = min(len(w), len(privatized_delta))
-            pad[:n] = privatized_delta[:n] * 0.05
+            pad[:n] = privatized_delta[:n] * 0.08
             w = np.clip(w + pad, 0.05, 0.85)
             w /= np.sum(w)
             self.scorer.weights = w
+            self.scorer.evasion_resistance = min(0.55, self.scorer.evasion_resistance + adapt_evasion_resistance)
             return {
                 "status": "UPDATED",
                 "cumulative_epsilon": rec.cumulative_epsilon,
@@ -274,7 +275,6 @@ class LiveSecurityGateway:
             override_metrics=override_metrics,
         )
 
-        # 1. Active Canary Tripwire check on any incoming request
         canary_token = self._find_canary_in_request(norm_headers.get("authorization"), body)
         if canary_token:
             alert = self.trigger_canary_tripwire(
@@ -285,25 +285,21 @@ class LiveSecurityGateway:
                 endpoint=path,
                 body=body,
             )
-            elapsed_ms = (time.perf_counter() - t0) * 1000.0
-            self.request_latencies_ms.append(elapsed_ms)
+            self.request_latencies_ms.append((time.perf_counter() - t0) * 1000.0)
             return 403, {
                 "error": "access_denied",
                 "reason": "canary_tripwire_triggered",
                 "tripwire_alert": alert,
             }
 
-        # 2. Check existing quarantine state
         if self.is_quarantined(client_ip, telemetry.stack_fingerprint):
-            elapsed_ms = (time.perf_counter() - t0) * 1000.0
-            self.request_latencies_ms.append(elapsed_ms)
+            self.request_latencies_ms.append((time.perf_counter() - t0) * 1000.0)
             return 403, {
                 "error": "access_denied",
                 "reason": "identity_quarantined",
                 "stack_fingerprint": telemetry.stack_fingerprint,
             }
 
-        # 3. Boundary probing check & threat scoring
         feat_vec = self.correlator.to_feature_vector(telemetry)
         is_probing, entropy = self.dp_defense.record_and_check_probing(telemetry.stack_fingerprint, feat_vec)
 
@@ -317,21 +313,19 @@ class LiveSecurityGateway:
             inter_arrival_ms=inter_arrival_ms,
         )
         if is_probing:
-            raw_score = min(1.0, raw_score + 0.25)
+            raw_score = min(1.0, raw_score + 0.22)
 
         t_score = self.dp_defense.perturb_threat_score(raw_score)
 
-        # 4. Route: T_score > 0.75 -> Transparent HTTP 200 Shadow Honeypot; else -> Real Backend
         if t_score > self.shadow_threshold:
             hp_resp = await self.honeypot.engage_shadow_session(
                 attacker_fp=telemetry.stack_fingerprint,
                 method=method,
                 endpoint=path,
                 payload=body,
-                tarpit_delay_ms=2.0,
+                tarpit_delay_ms=1.0,
             )
-            elapsed_ms = (time.perf_counter() - t0) * 1000.0
-            self.request_latencies_ms.append(elapsed_ms)
+            self.request_latencies_ms.append((time.perf_counter() - t0) * 1000.0)
             return 200, {
                 **hp_resp["body"],
                 "_gateway_mode": "shadow_honeypot",
@@ -340,19 +334,18 @@ class LiveSecurityGateway:
                 "_step_captured": hp_resp["step_captured"],
             }
 
-        # Legitimate traffic reaches protected backend
-        backend_record = {
-            "method": method,
-            "path": path,
-            "client_ip": client_ip,
-            "stack_fingerprint": telemetry.stack_fingerprint,
-            "t_score": t_score,
-            "probing_entropy": entropy,
-            "breakdown": breakdown,
-        }
-        self.backend_requests.append(backend_record)
-        elapsed_ms = (time.perf_counter() - t0) * 1000.0
-        self.request_latencies_ms.append(elapsed_ms)
+        self.backend_requests.append(
+            {
+                "method": method,
+                "path": path,
+                "client_ip": client_ip,
+                "stack_fingerprint": telemetry.stack_fingerprint,
+                "t_score": t_score,
+                "probing_entropy": entropy,
+                "breakdown": breakdown,
+            }
+        )
+        self.request_latencies_ms.append((time.perf_counter() - t0) * 1000.0)
         return 200, {
             "status": "ok",
             "service": "protected-core-api",

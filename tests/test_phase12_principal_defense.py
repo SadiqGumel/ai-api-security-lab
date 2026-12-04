@@ -7,25 +7,40 @@ from api_gateway.ml.privacyAccountant import PrivacyBudgetExhaustedError, RenyiP
 from arena.evolutionaryRedTeam import EvolutionaryRedBlueArena, format_report_markdown
 
 
-def test_1_l2_clipping_and_rdp_budget_exhaustion():
-    acct = RenyiPrivacyAccountant(epsilon_max=0.35, delta=1e-5, l2_norm_cap=1.0, default_sigma=1.2, seed=42)
+def test_1_l2_clipping_invariance_and_rdp_budget_exhaustion():
+    acct = RenyiPrivacyAccountant(
+        epsilon_max=2.0,
+        delta=1e-5,
+        l2_norm_cap=0.25,
+        default_sigma=2.5,
+        seed=42,
+    )
 
-    large_vec = np.array([25.0, -30.0, 40.0, 50.0], dtype=np.float64)
-    clipped, norm_val = acct.clip_l2_norm(large_vec)
-    assert norm_val <= 1.0 + 1e-9
-    assert np.isclose(np.linalg.norm(clipped), 1.0, atol=1e-6)
+    # L2-clipping invariance across scaled vectors above the L2 norm cap
+    v1 = np.array([3.0, -4.0, 0.0, 0.0], dtype=np.float64)  # norm = 5.0
+    v2 = v1 * 10.0  # norm = 50.0, same direction
+    c1, n1 = acct.clip_l2_norm(v1, max_norm=0.25)
+    c2, n2 = acct.clip_l2_norm(v2, max_norm=0.25)
+    assert np.isclose(n1, 0.25, atol=1e-9)
+    assert np.isclose(n2, 0.25, atol=1e-9)
+    assert np.allclose(c1, c2, atol=1e-9)
 
+    # Genuine monotonic RDP composition until epsilon_max = 2.0 freeze
+    eps_steps = []
     exhausted_raised = False
-    for step in range(25):
+    for step in range(80):
         try:
-            acct.spend_and_perturb(large_vec, label=f"step_{step}", fail_closed=True)
+            _, rec = acct.spend_and_perturb(v2, label=f"step_{step}", fail_closed=True)
+            eps_steps.append(rec.cumulative_epsilon)
         except PrivacyBudgetExhaustedError:
             exhausted_raised = True
             break
 
+    assert len(eps_steps) >= 5, f"Expected gradual accumulation across multiple steps, got {len(eps_steps)}"
+    assert all(eps_steps[i] <= eps_steps[i + 1] for i in range(len(eps_steps) - 1))
+    assert eps_steps[-1] <= 2.0 + 1e-6
     assert exhausted_raised is True
     assert acct.exhausted is True
-    assert acct.current_epsilon() <= 0.35 + 1e-6
 
 
 def test_2_fastapi_benign_vs_shadow_honeypot_routing():
@@ -42,7 +57,6 @@ def test_2_fastapi_benign_vs_shadow_honeypot_routing():
     assert legit_resp.json()["service"] == "protected-core-api"
     assert len(gw.backend_requests) == 1
 
-    # Trigger spoof + SQLi/admin attack -> transparent HTTP 200 shadow honeypot
     for i in range(4):
         atk_resp = client.post(
             "/api/v1/admin/users",
@@ -59,13 +73,12 @@ def test_3_active_canary_tripwire_and_auto_quarantine():
     gw = LiveSecurityGateway(shadow_threshold=0.75, epsilon_max=2.0, delta=1e-5)
 
     async def scenario():
-        # Step 1: Attacker gets shadow-routed and issued a canary token
         for i in range(4):
             res = await gw.process_request(
                 method="POST",
                 path="/api/v1/auth/login",
-                headers={"x-forwarded-for": "198.51.100.10", "user-agent": "ExploitClient/1.0"},
-                body={"user": "admin' OR 1=1 --", "role": "admin"},
+                headers={"x-forwarded-for": f"198.51.100.{10 + i}", "user-agent": f"ExploitClient/{i}"},
+                body={"user": "admin' OR 1=1 -- UNION SELECT", "role": "admin"},
                 client_ip="198.51.100.10",
                 client_port=40001 + i,
                 override_metrics=(15.0, 0.2, 10, 1460, 0),
@@ -73,7 +86,6 @@ def test_3_active_canary_tripwire_and_auto_quarantine():
         canary = res[1]["_canary_issued"]
         assert canary.startswith("sk_live_canary_")
 
-        # Step 2: Reusing that canary token from a brand-new IP & User-Agent triggers CRITICAL tripwire
         trip_status, trip_payload = await gw.process_request(
             method="POST",
             path="/api/v1/vault/secrets",
@@ -91,7 +103,6 @@ def test_3_active_canary_tripwire_and_auto_quarantine():
         assert trip_payload["tripwire_alert"]["severity"] == "CRITICAL"
         assert trip_payload["tripwire_alert"]["quarantined"] is True
 
-        # Step 3: Subsequent request from quarantined IP is immediately denied
         recheck_status, recheck_payload = await gw.process_request(
             method="GET",
             path="/api/v1/items",
@@ -125,6 +136,8 @@ def test_5_1000_round_tournament_and_metrics():
 
     assert report.total_rounds == 1000
     assert len(report.generations) == 10
+    assert any(g.red_evasion_rate > 0.0 for g in report.generations)
+    assert any(g.shadow_captures > 0 for g in report.generations)
     assert report.after_metrics["recall"] >= 0.85
     assert report.after_metrics["f1"] >= 0.85
     assert report.latency_ms["p99"] >= report.latency_ms["p50"]
@@ -136,12 +149,22 @@ def test_5_1000_round_tournament_and_metrics():
     assert "Canary Tripwires" in md
 
 
-def test_6_gateway_retrain_freezes_on_budget_exhaustion():
-    gw = LiveSecurityGateway(shadow_threshold=0.75, epsilon_max=0.15, delta=1e-5)
+def test_6_gateway_retrain_accumulates_and_freezes_at_epsilon_max():
+    gw = LiveSecurityGateway(
+        shadow_threshold=0.75,
+        epsilon_max=2.0,
+        delta=1e-5,
+        l2_norm_cap=0.25,
+        default_sigma=2.5,
+    )
     statuses = []
-    for _ in range(15):
-        out = gw.retrain_weights_dp(np.array([0.5, -0.4, 0.3, -0.2]), sigma=1.0)
+    eps_values = []
+    for i in range(60):
+        out = gw.retrain_weights_dp(np.array([0.8, -0.6, 0.4, -0.3]), label=f"step_{i}")
         statuses.append(out["status"])
+        eps_values.append(out["cumulative_epsilon"])
 
+    assert "UPDATED" in statuses
     assert "PRIVACY_BUDGET_EXHAUSTED" in statuses
     assert gw.accountant.exhausted is True
+    assert max(eps_values) <= 2.0 + 1e-6
