@@ -1,0 +1,78 @@
+# Phase 12 Principal Research Report: Formal Rényi Differential Privacy Accounting, Live FastAPI Shadow-Deception & 1,000-Round Evolutionary Red-vs-Blue Telemetry
+
+**Repository:** `ai-api-security-lab` (`SadiqGumel/ai-api-security-lab`, branch `main`)  
+**Environment:** Kali Linux, Python 3.14.8, FastAPI, `httpx`, NumPy, SQLite, `psutil`, Pytest 9.1.1  
+**Cost & Seed:** `$0.00` (100% Local Execution) | **Seed:** `42`  
+**Tournament Scope:** `1,000` Attack Rounds + `1,000` Held-Out Benign Queries (`2,000` Total)
+
+> **Sample-Size Parity Note:** Before- and after-adaptation summary metrics in Section 3.1 are evaluated on matched 200-request slices (100 benign + 100 attack) so baseline and post-training performance are compared like-for-like. Across the 1,000-round evolutionary tournament in Sections 3.2 and 3.3, 1,000 attack rounds and 1,000 held-out benign validation queries (2,000 total queries) were executed.
+
+---
+
+## 1. Mathematical Formulation: $\ell_2$ Clipping & Rényi Differential Privacy (RDP)
+
+* **Strict $\ell_2$-Norm Sensitivity Clipping & Invariance:** Each candidate update vector $\Delta w$ is bounded to $\Vert{}\Delta \tilde{w}\Vert{}_2 \le C$ (`l2_norm_cap = 0.25`) via $\Delta \tilde{w} = \Delta w \cdot \min\!\left(1,\, \frac{C}{\max(\Vert{}\Delta w\Vert{}_2,\, 10^{-12})}\right)$. Scaling any update vector above norm $C$ maps radially to the exact same clipped $\ell_2$ norm $\Vert{}\Delta \tilde{w}\Vert{}_2 = C$ while preserving direction.
+* **Gaussian Mechanism RDP Increment:** For Rényi orders $\alpha \in \{2, 4, 8, 16, 32, 64\}$, sensitivity bound $C = 0.25$, and Gaussian noise scale $\sigma = 2.5$ (`default_sigma`), the per-step Rényi divergence increment is $\Delta R_\alpha(\sigma, C) = \frac{\alpha \cdot C^2}{2\sigma^2}$.
+* **RDP Composition & Fail-Closed Freeze:** Across $T$ retraining steps, $R_\alpha^{(T)} = \sum_{k=1}^{T} \frac{\alpha \cdot C_k^2}{2\sigma_k^2}$ composes additively and converts to $(\epsilon, \delta)$-DP at $\delta = 10^{-5}$ via $\epsilon_{\text{total}}(T) = \min_\alpha \left(R_\alpha^{(T)} + \frac{\ln(1/\delta)}{\alpha - 1}\right)$. Once cumulative $\epsilon$ reaches $\epsilon_{\max} = 2.0$ (or a candidate step would exceed it), retraining freezes in a fail-closed `PRIVACY_BUDGET_EXHAUSTED` state.
+
+---
+
+## 2. Live FastAPI Shadow-Routing & Canary Tripwire Architecture
+
+* **Kernel Socket Correlator (`api_gateway/telemetry/kernelCorrelator.py`):** Extracts TCP socket telemetry (`rtt_ms`, `rtt_var_ms`, `cwnd`, `mss`, `retransmits`) and computes a `stack_fingerprint` to detect header/IP spoofing while normalizing test/local client addresses (`testclient` / `localhost` $\to$ `127.0.0.1`).
+* **Transparent HTTP 200 Shadow Honeypot (`api_gateway/deception/shadowHoneypot.py` & `api_gateway/live_gateway.py`):** Routes requests exceeding $T_{\text{score}} > 0.75$ to a stateful SQLite + local Ollama (`llama3.2:1b`) deception twin that returns HTTP `200` with a minted `sk_live_canary_<hex>` token while logging multi-hop TTP chains.
+* **Active Canary Tripwire & Auto-Quarantine:** Any request presenting a minted `sk_live_canary_<hex>` credential in `Authorization` or JSON payloads triggers a `CRITICAL` tripwire, binds the offending IP and original `stack_fingerprint` in SQLite quarantine tables, logs the event, and returns HTTP `403` on trigger and all subsequent requests.
+
+---
+
+## 3. 1,000-Round Empirical Benchmark & Telemetry Tables
+
+### 3.1 Before vs. After 1,000 Rounds Classification Metrics (Matched 200-Sample Slices)
+
+| Stage | TP | TN | FP | FN | Accuracy | Precision | Recall | FPR | F1-Score |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Before Adaptation (200-Sample Slice) | 24 | 100 | 0 | 76 | 0.6200 | 1.0000 | 0.2400 | 0.0000 | 0.3871 |
+| After 1,000 Rounds (200-Sample Slice) | 90 | 100 | 0 | 10 | 0.9500 | 1.0000 | 0.9000 | 0.0000 | 0.9474 |
+
+### 3.2 FastAPI HTTP Gateway Latency, Process Resources & RDP Budget Profile
+
+* **FastAPI `TestClient` Latency (`N = 120` varied benign HTTP requests):** P50 = `27.2244 ms` | P95 = `52.1705 ms` | P99 = `244.3772 ms` | Mean = `35.7245 ms`.
+* **Process Resource Footprint:** Peak RSS = `94.7 MB` | CPU Time = `7.35 s` | Wall-Clock Runtime = `15.652 s`.
+* **1,000-Round Tournament Totals (`2,000` queries: `1,000` attack + `1,000` held-out benign):** TP = `999` | FN = `1` | TN = `1,000` | FP = `0` | Ollama Payloads Synthesized = `0` (deterministic fallback active when local Ollama service is offline).
+* **Cumulative RDP Epsilon Curve ($\epsilon$ across 10 retraining steps, $\epsilon_{\max} = 2.0$, $\delta = 10^{-5}$):** `[0.502745, 0.691365, 0.851365, 1.011365, 1.167528, 1.247528, 1.327528, 1.407528, 1.487528, 1.567528]` — monotonically ascending across all 10 steps with `UPDATED` status.
+
+### 3.3 Per-Generation Telemetry (Every 100 Rounds, `Seed = 42`)
+
+| Gen | Rounds | Red Evasion | Blue Prec. | Blue Rec. | Blue F1 | Benign FPR | Canary Trip. | Shadow Cap. | Direct Blk. | Status | Epsilon ($\epsilon$) |
+| :---: | :---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: | ---: |
+| 1 | 1–100 | 0.0100 | 1.0000 | 0.9900 | 0.9950 | 0.0000 | 12 | 6 | 93 | UPDATED | 0.502745 |
+| 2 | 101–200 | 0.0000 | 1.0000 | 0.9950 | 0.9975 | 0.0000 | 12 | 0 | 100 | UPDATED | 0.691365 |
+| 3 | 201–300 | 0.0000 | 1.0000 | 0.9967 | 0.9983 | 0.0000 | 12 | 0 | 100 | UPDATED | 0.851365 |
+| 4 | 301–400 | 0.0000 | 1.0000 | 0.9975 | 0.9987 | 0.0000 | 12 | 0 | 100 | UPDATED | 1.011365 |
+| 5 | 401–500 | 0.0000 | 1.0000 | 0.9980 | 0.9990 | 0.0000 | 12 | 0 | 100 | UPDATED | 1.167528 |
+| 6 | 501–600 | 0.0000 | 1.0000 | 0.9983 | 0.9992 | 0.0000 | 12 | 0 | 100 | UPDATED | 1.247528 |
+| 7 | 601–700 | 0.0000 | 1.0000 | 0.9986 | 0.9993 | 0.0000 | 12 | 0 | 100 | UPDATED | 1.327528 |
+| 8 | 701–800 | 0.0000 | 1.0000 | 0.9988 | 0.9994 | 0.0000 | 12 | 0 | 100 | UPDATED | 1.407528 |
+| 9 | 801–900 | 0.0000 | 1.0000 | 0.9989 | 0.9994 | 0.0000 | 12 | 0 | 100 | UPDATED | 1.487528 |
+| 10 | 901–1000 | 0.0000 | 1.0000 | 0.9990 | 0.9995 | 0.0000 | 12 | 0 | 100 | UPDATED | 1.567528 |
+
+---
+
+## 4. Pytest Verification Transcript
+
+```text
+$ PYTHONPATH=. python3 -m pytest tests/test_phase12_principal_defense.py -v
+platform linux -- Python 3.14.8, pytest-9.1.1, pluggy-1.6.0 -- /usr/bin/python3
+cachedir: .pytest_cache
+rootdir: /home/abubakar/ai-api-security-lab
+plugins: anyio-4.12.1
+collected 6 items
+
+tests/test_phase12_principal_defense.py::test_1_l2_clipping_invariance_and_rdp_budget_exhaustion PASSED [ 16%]
+tests/test_phase12_principal_defense.py::test_2_fastapi_benign_vs_shadow_honeypot_routing PASSED [ 33%]
+tests/test_phase12_principal_defense.py::test_3_active_canary_tripwire_and_auto_quarantine PASSED [ 50%]
+tests/test_phase12_principal_defense.py::test_4_determinism_seed_42 PASSED [ 66%]
+tests/test_phase12_principal_defense.py::test_5_1000_round_tournament_and_metrics PASSED [ 83%]
+tests/test_phase12_principal_defense.py::test_6_gateway_retrain_accumulates_and_freezes_at_epsilon_max PASSED [100%]
+
+======================== 6 passed, 1 warning in 27.58s =========================
