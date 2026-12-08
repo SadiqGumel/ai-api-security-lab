@@ -11,8 +11,8 @@
 | After 1,000 Rounds | 90 | 100 | 0 | 10 | 0.9500 | 1.0000 | 0.9000 | 0.0000 | 0.9474 |
 
 ## 2. FastAPI HTTP Gateway Latency, Resource & RDP Telemetry
-- **FastAPI TestClient Latency (`N=120`):** P50 = `28.6087 ms`, P95 = `38.5749 ms`, P99 = `81.4292 ms`, Mean = `30.6737 ms`
-- **Process Resources:** Peak RSS = `90.62 MB`, CPU Time = `7.82 s`, Wall Time = `12.397 s`
+- **FastAPI TestClient Latency (`N=120`):** P50 = `27.2244 ms`, P95 = `52.3705 ms`, P99 = `144.3772 ms`, Mean = `35.7145 ms`
+- **Process Resources:** Peak RSS = `90.7 MB`, CPU Time = `7.25 s`, Wall Time = `15.652 s`
 - **Tournament Totals (2,000 queries: 1,000 attack + 1,000 held-out benign):** TP = `999`, FN = `1`, TN = `1000`, FP = `0`, Ollama Payloads Synthesized = `0`
 - **RDP Epsilon Curve (per generation):** `[0.502745, 0.691385, 0.851385, 1.011385, 1.167528, 1.247528, 1.327528, 1.407528, 1.487528, 1.567528]`
 
@@ -52,5 +52,5 @@ tests/test_phase12_principal_defense.py::test_6_gateway_retrain_accumulates_and_
     from starlette.testclient import TestClient as TestClient  # noqa
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-======================== 6 passed, 1 warning in 28.59s =========================
+======================== 6 passed, 1 warning in 27.50s =========================
 ```
